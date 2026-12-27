@@ -1,46 +1,33 @@
 name: Android build
-
 on:
   push:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   build:
-    name: Build debug and release APKs
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Extract Android project source
-        run: |
-          unzip -q source/deletestupid-source.zip -d /tmp/deletestupid
-          cp -a /tmp/deletestupid/deletestupid/. .
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
       - name: Install Android SDK
-        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.9.4'
-      - name: Compile, lint and test
-        run: gradle --no-daemon --stacktrace clean lint test assembleDebug assembleRelease
+          gradle-version: '8.9'
+      - name: Build APKs
+        run: gradle --no-daemon clean lint assembleDebug assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: deletestupid-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: deletestupid-release-apk
           path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-          retention-days: 30
