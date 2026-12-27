@@ -38,7 +38,7 @@ class MainActivity : Activity() {
 
         packageInput = EditText(this).apply {
             hint = "Например: com.example.app"
-            singleLine = true
+            setSingleLine(true)
             setText(prefs.getString(KEY_BLOCKED_PACKAGE, "com.example") ?: "com.example")
         }
         root.addView(packageInput)
