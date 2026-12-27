@@ -12,12 +12,11 @@ class InstallGuardService : AccessibilityService() {
         "com.samsung.android.packageinstaller",
         "com.google.android.permissioncontroller"
     )
-    private var lastBackActionAt = 0L
+    private var lastActionAt = 0L
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
-        val sourcePackage = event.packageName?.toString() ?: return
-        if (sourcePackage !in installerPackages) return
+        val installer = event?.packageName?.toString() ?: return
+        if (installer !in installerPackages) return
 
         val blockedPackage = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
             .getString(MainActivity.KEY_BLOCKED_PACKAGE, "com.example")
@@ -25,45 +24,75 @@ class InstallGuardService : AccessibilityService() {
             .orEmpty()
         if (blockedPackage.isBlank()) return
 
-        val root = rootInActiveWindow ?: return
+        val root = try { rootInActiveWindow } catch (_: Exception) { null } ?: return
         try {
-            val visibleText = StringBuilder()
-            collectVisibleText(root, visibleText)
-            if (containsPackageName(visibleText.toString(), blockedPackage)) {
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastBackActionAt >= BACK_ACTION_COOLDOWN_MS) {
-                    lastBackActionAt = now
-                    performGlobalAction(GLOBAL_ACTION_BACK)
+            if (!treeContainsPackage(root, blockedPackage, 0)) return
+
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastActionAt < ACTION_COOLDOWN_MS) return
+            lastActionAt = now
+
+            val cancelButton = findCancelButton(root, 0)
+            val actionAccepted = if (cancelButton != null) {
+                try {
+                    cancelButton.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                } finally {
+                    cancelButton.recycle()
                 }
+            } else {
+                performGlobalAction(GLOBAL_ACTION_BACK)
             }
-        } catch (_: RuntimeException) {
-            // Accessibility nodes can disappear while the installer redraws its window.
+            android.util.Log.i("deletestupid", "Blocked package detected; cancel action accepted=$actionAccepted")
+        } catch (_: Exception) {
+            // Installer windows can be replaced while their accessibility tree is read.
         } finally {
-            root.recycle()
+            try { root.recycle() } catch (_: Exception) { }
         }
     }
 
-    private fun collectVisibleText(node: AccessibilityNodeInfo?, output: StringBuilder) {
-        if (node == null) return
-        node.text?.let { output.append(it).append(' ') }
-        node.contentDescription?.let { output.append(it).append(' ') }
-        for (index in 0 until node.childCount) {
-            val child = node.getChild(index)
+    private fun treeContainsPackage(node: AccessibilityNodeInfo?, packageName: String, depth: Int): Boolean {
+        if (node == null || depth > MAX_TREE_DEPTH) return false
+        val visibleText = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+        val pattern = Regex("(?<![A-Za-z0-9_.])${Regex.escape(packageName)}(?![A-Za-z0-9_.])")
+        if (visibleText.any { pattern.containsMatchIn(it) }) return true
+
+        for (index in 0 until node.childCount.coerceAtMost(MAX_CHILDREN)) {
+            val child = try { node.getChild(index) } catch (_: Exception) { null } ?: continue
             try {
-                collectVisibleText(child, output)
+                if (treeContainsPackage(child, packageName, depth + 1)) return true
             } finally {
-                child?.recycle()
+                try { child.recycle() } catch (_: Exception) { }
             }
         }
+        return false
     }
 
-    private fun containsPackageName(text: String, packageName: String): Boolean {
-        return text.contains(packageName, ignoreCase = false)
+    private fun findCancelButton(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
+        if (node == null || depth > MAX_TREE_DEPTH) return null
+        val labels = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+            .map { it.trim().lowercase() }
+        val cancelLabels = setOf("cancel", "отмена", "отменить", "abbrechen", "annuler")
+        if (node.isEnabled && node.isClickable && labels.any { it in cancelLabels }) {
+            return AccessibilityNodeInfo.obtain(node)
+        }
+
+        for (index in 0 until node.childCount.coerceAtMost(MAX_CHILDREN)) {
+            val child = try { node.getChild(index) } catch (_: Exception) { null } ?: continue
+            val result = try {
+                findCancelButton(child, depth + 1)
+            } finally {
+                try { child.recycle() } catch (_: Exception) { }
+            }
+            if (result != null) return result
+        }
+        return null
     }
 
     override fun onInterrupt() = Unit
 
     companion object {
-        private const val BACK_ACTION_COOLDOWN_MS = 1_200L
+        private const val ACTION_COOLDOWN_MS = 1_500L
+        private const val MAX_TREE_DEPTH = 20
+        private const val MAX_CHILDREN = 60
     }
 }
